@@ -98,6 +98,7 @@ Once you add a collections in the admin interface, every collection will have th
     * [Relationships](doc/relationships.md)
     * [Permissions](doc/permissions.md)
     * [Uploading files](doc/uploading-files.md)
+    * [Audit trail: who changed what](doc/audit.md)
 * [Testing / CI integrating your expressa app](doc/testing.md)
 
 # Folder Structure

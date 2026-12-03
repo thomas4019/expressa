@@ -2,6 +2,37 @@ const util = require('../util')
 
 module.exports = function (settings, collectionId, collection) {
   const pool = util.getPgPool(settings.postgresql_uri)
+  const idType = collection && collection.plainStringIds ? 'text' : 'uuid'
+
+  // Runs a mongo-style update and returns, for each changed row, the values
+  // before and after. With paths, only those paths come back; otherwise the
+  // whole documents do. The old row is read under lock in the same
+  // statement, so there is no extra round trip.
+  async function updateReturning (where, params, update, paths) {
+    const updateSql = util.mongoToPostgresUpdate(collectionId, update)
+    const values = params.slice()
+    let returning = `old.old_data AS before, ${collectionId}.data AS after`
+    if (paths) {
+      const refs = paths.map((path) => {
+        values.push(path.split('.'))
+        return `$${values.length}::text[]`
+      })
+      returning = `jsonb_build_array(${refs.map((ref) => `old.old_data #> ${ref}`).join(', ')}) AS before, ` +
+        `jsonb_build_array(${refs.map((ref) => `${collectionId}.data #> ${ref}`).join(', ')}) AS after`
+    }
+    const result = await pool.query(
+      `WITH old AS (SELECT id AS old_id, data AS old_data FROM ${collectionId} ${where} FOR UPDATE) ` +
+      `UPDATE ${collectionId} SET data=${updateSql} FROM old WHERE ${collectionId}.id = old.old_id ` +
+      `RETURNING ${collectionId}.id AS id, ${returning}, ` +
+      `${collectionId}.data->'meta'->>'owner' AS owner, ${collectionId}.data->'meta'->>'owner_collection' AS owner_collection`,
+      values
+    )
+    return {
+      matchedCount: result.rowCount,
+      rows: result.rows,
+      paths,
+    }
+  }
 
   return {
     init: async function () {
@@ -95,6 +126,44 @@ module.exports = function (settings, collectionId, collection) {
         throw new util.ApiError(404, 'document not found')
       }
       return 'OK'
+    },
+    // The methods below are used by the audit trail. Each behaves like its
+    // plain counterpart and also returns the old values.
+    updateReturningOld: async function (id, data) {
+      if (typeof data._id === 'undefined') {
+        data._id = id
+      }
+      const result = await pool.query(
+        `WITH old AS (SELECT id AS old_id, data AS old_data FROM ${collectionId} WHERE id = $1 FOR UPDATE) ` +
+        `UPDATE ${collectionId} SET data = $2, id = $3 FROM old WHERE ${collectionId}.id = old.old_id RETURNING old.old_data`,
+        [id, data, data._id]
+      )
+      if (result.rowCount === 0) {
+        throw new util.ApiError(404, 'document not found')
+      }
+      return { data, old: result.rows[0].old_data }
+    },
+    updateWithQueryReturning: async function (query, update, paths) {
+      const pgWhere = util.mongoToPostgresWhere(collectionId, query)
+      return updateReturning('WHERE ' + pgWhere, [], update, paths)
+    },
+    updateWithQuerySingleReturning: async function (id, update, paths) {
+      return updateReturning('WHERE id = $1', [id], update, paths)
+    },
+    deleteReturning: async function (id) {
+      const result = await pool.query(`DELETE FROM ${collectionId} WHERE id = $1 RETURNING data`, [id])
+      if (result.rowCount === 0) {
+        throw new util.ApiError(404, 'document not found')
+      }
+      return { result: 'OK', old: result.rows[0].data }
+    },
+    createMany: async function (docs) {
+      docs.forEach((doc) => util.addIdIfMissing(doc))
+      await pool.query(
+        `INSERT INTO ${collectionId} (id, data) SELECT (x->>'_id')::${idType}, x FROM jsonb_array_elements($1::jsonb) AS x`,
+        [JSON.stringify(docs)]
+      )
+      return docs.map((doc) => doc._id)
     }
   }
 }
