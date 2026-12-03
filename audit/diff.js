@@ -167,7 +167,15 @@ function walk (a, b, segments, out, rules) {
       return
     }
   }
-  out.push(change(segments, a, b, rules))
+  // Compared whole (a list without ids, or a value that changed type), so a
+  // change only to skipped fields inside it is no change, and a change only
+  // to masked ones is shown as masked.
+  const skipOnly = rules && { mask: [], skip: rules.skip }
+  if (isEqual(scrub(a, segments, skipOnly), scrub(b, segments, skipOnly))) {
+    return
+  }
+  const entry = change(segments, a, b, rules)
+  out.push(isEqual(entry.from, entry.to) ? { field: entry.field, masked: true } : entry)
 }
 
 function diff (before, after, rules) {

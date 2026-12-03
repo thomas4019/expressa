@@ -1,6 +1,8 @@
 /* eslint no-unused-vars: ["error", { "args": "none" }] */
 const util = require('../util')
 
+// The store keeps its own copies and hands out copies, so a caller changing
+// a document it was given cannot change what is stored without saving it.
 module.exports = function (settings, collection) {
   const store = {}
 
@@ -26,7 +28,7 @@ module.exports = function (settings, collection) {
       if (fields) {
         matches = matches.map((doc) => util.mongoProject(doc, fields))
       }
-      return matches
+      return matches.map((doc) => structuredClone(doc))
     },
     count: async function(...params) {
       return (await this.find(...params)).length
@@ -47,19 +49,19 @@ module.exports = function (settings, collection) {
       if (store[id]) {
         throw new util.ApiError(409, 'document already exists')
       }
-      store[id] = data
+      store[id] = structuredClone(data)
       return id
     },
     update: async function (id, data) {
       data._id = data._id || id
-      store[id] = data
+      store[id] = structuredClone(data)
       return data
     },
     // Designed to match Mongo
     // https://docs.mongodb.com/manual/reference/method/db.collection.updateMany/
     updateWithQuery: async function (query, update, options) {
-      const arr = Object.keys(store).map((id) => ({ _id: id, ...store[id]}) )
-      const matches = util.mongoSearch(arr, query)
+      const arr = Object.keys(store).map((id) => ({ _id: id, ...store[id] }))
+      const matches = util.mongoSearch(arr, query).map((doc) => structuredClone(doc))
       matches.forEach((doc) => {
         util.mongoUpdate(doc, update)
         store[doc._id] = doc
@@ -74,7 +76,7 @@ module.exports = function (settings, collection) {
           matchedCount: 0
         }
       }
-      const doc = { _id: id, ...store[id] }
+      const doc = { _id: id, ...structuredClone(store[id]) }
       util.mongoUpdate(doc, update)
       store[id] = doc
       return {

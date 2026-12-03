@@ -5,9 +5,10 @@ module.exports = function (settings, collectionId, collection) {
   const idType = collection && collection.plainStringIds ? 'text' : 'uuid'
 
   // Runs a mongo-style update and returns, for each changed row, the values
-  // before and after. With paths, only those paths come back; otherwise the
-  // whole documents do. The old row is read under lock in the same
-  // statement, so there is no extra round trip.
+  // before and after. With paths, only those paths come back, each as
+  // [value] when present (a JSON null included) or null when missing;
+  // otherwise the whole documents do. The old row is read under lock in the
+  // same statement, so there is no extra round trip.
   async function updateReturning (where, params, update, paths) {
     const updateSql = util.mongoToPostgresUpdate(collectionId, update)
     const values = params.slice()
@@ -17,8 +18,10 @@ module.exports = function (settings, collectionId, collection) {
         values.push(path.split('.'))
         return `$${values.length}::text[]`
       })
-      returning = `jsonb_build_array(${refs.map((ref) => `old.old_data #> ${ref}`).join(', ')}) AS before, ` +
-        `jsonb_build_array(${refs.map((ref) => `${collectionId}.data #> ${ref}`).join(', ')}) AS after`
+      // #> gives SQL NULL for a missing path and JSON null for a null value.
+      const present = (doc, ref) => `CASE WHEN ${doc} #> ${ref} IS NULL THEN NULL ELSE jsonb_build_array(${doc} #> ${ref}) END`
+      returning = `jsonb_build_array(${refs.map((ref) => present('old.old_data', ref)).join(', ')}) AS before, ` +
+        `jsonb_build_array(${refs.map((ref) => present(`${collectionId}.data`, ref)).join(', ')}) AS after`
     }
     const result = await pool.query(
       `WITH old AS (SELECT id AS old_id, data AS old_data FROM ${collectionId} ${where} FOR UPDATE) ` +

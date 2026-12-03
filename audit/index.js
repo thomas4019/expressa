@@ -91,12 +91,14 @@ function pick (doc, paths) {
   return out
 }
 
+// Rebuilds a partial document from a store's per-path results, where each
+// is [value] when the path exists and null when it doesn't.
 function fromValues (values, paths) {
   const out = {}
   paths.forEach((path, i) => {
     const value = Array.isArray(values) ? values[i] : undefined
-    if (value !== undefined && value !== null) {
-      setPath(out, path.split('.'), value)
+    if (Array.isArray(value)) {
+      setPath(out, path.split('.'), value[0])
     }
   })
   return out

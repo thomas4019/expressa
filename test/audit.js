@@ -6,9 +6,14 @@ const { diff, compileRules } = require('../audit/diff')
 const { touchedPaths } = require('../audit')
 const { app, api } = testutils
 
-const storages = ['memory', 'file']
+// A cached collection keeps a memory copy in front of its storage.
+const storages = [
+  { label: 'memory', storage: 'memory' },
+  { label: 'file', storage: 'file' },
+  { label: 'cached file', storage: 'file', cacheInMemory: true },
+]
 if (process.env.TEST_POSTGRES) {
-  storages.push('postgres')
+  storages.push({ label: 'postgres', storage: 'postgres' })
 }
 
 // Key order differs between storage types (the file store sorts keys).
@@ -37,9 +42,9 @@ describe('audit trail', function () {
       .expect(200)
   })
 
-  storages.forEach(function (storage) {
-    describe(`on ${storage} storage`, function () {
-      const name = `audit${storage}`
+  storages.forEach(function ({ label, storage, cacheInMemory }) {
+    describe(`on ${label} storage`, function () {
+      const name = `audit${label.replace(' ', '')}`
       let db
       let token
       let userId
@@ -66,6 +71,7 @@ describe('audit trail', function () {
               }
             },
             storage,
+            cacheInMemory: Boolean(cacheInMemory),
             documentsHaveOwners: true,
             audit: {
               enabled: true,
@@ -154,7 +160,7 @@ describe('audit trail', function () {
       })
 
       it('records one row per document for a bulk update', async function () {
-        const tag = `bulk-${storage}-${testutils.generateDocumentId()}`
+        const tag = `bulk-${name}-${testutils.generateDocumentId()}`
         const a = await db.create({ title: 'bulk a', tag, status: 'open' })
         const b = await db.create({ title: 'bulk b', tag, status: 'open' })
         const result = await db.updateWithQuery({ tag }, { $set: { status: 'done' } })
@@ -164,6 +170,38 @@ describe('audit trail', function () {
           expect(rows.map((row) => row.action)).to.eql(['create', 'update'])
           expect(rows[1].changes).to.eql([{ field: 'status', from: 'open', to: 'done' }])
         }
+      })
+
+      it('records a bulk update to a nested field', async function () {
+        const tag = `nested-${name}-${testutils.generateDocumentId()}`
+        const docId = await db.create({ title: 'nested', tag, profile: { city: 'A' } })
+        await db.updateWithQuery({ tag }, { $set: { 'profile.city': 'B' } })
+        const rows = await rowsFor(docId)
+        expect(rows.map((row) => row.action)).to.eql(['create', 'update'])
+        expect(rows[1].changes).to.eql([{ field: 'profile.city', from: 'A', to: 'B' }])
+      })
+
+      it('records an edit to a document read with find, then saved', async function () {
+        const tag = `found-${name}-${testutils.generateDocumentId()}`
+        const docId = await db.create({ title: 'found', tag, status: 'open' })
+        const [doc] = await db.find({ tag })
+        doc.status = 'closed'
+        await db.update(docId, doc)
+        const row = (await rowsFor(docId)).pop()
+        expect(row.changes).to.eql([{ field: 'status', from: 'open', to: 'closed' }])
+      })
+
+      it('tells a field set to null from a field removed', async function () {
+        const docId = await db.create({ title: 'nulls', status: 'open' })
+        await db.updateWithQuerySingle(docId, { $set: { status: null } })
+        await db.updateWithQuerySingle(docId, { $set: { status: 'open' } })
+        await db.updateWithQuerySingle(docId, { $unset: { status: '' } })
+        const rows = await rowsFor(docId)
+        expect(rows.slice(1).map((row) => row.changes)).to.eql([
+          [{ field: 'status', from: 'open', to: null }],
+          [{ field: 'status', from: null, to: 'open' }],
+          [{ field: 'status', from: 'open' }],
+        ])
       })
 
       it('matches list items by id', async function () {
@@ -287,6 +325,14 @@ describe('audit trail', function () {
 
     it('ignores key order and meta.updated', function () {
       expect(diff({ a: 1, b: { c: 2 }, meta: { updated: '1' } }, { b: { c: 2 }, a: 1, meta: { updated: '2' } }, rules)).to.eql([])
+    })
+
+    it('ignores a change only to skipped fields in a list without ids', function () {
+      const listRules = compileRules({ skip: ['distances.*.spots_taken'], mask: ['cards.*.number'] })
+      expect(diff({ distances: [{ km: 5, spots_taken: 10 }] }, { distances: [{ km: 5, spots_taken: 11 }] }, listRules)).to.eql([])
+      expect(diff({ distances: [{ km: 5, spots_taken: 10 }] }, { distances: [{ km: 10, spots_taken: 11 }] }, listRules))
+        .to.eql([{ field: 'distances', from: [{ km: 5 }], to: [{ km: 10 }] }])
+      expect(diff({ cards: [{ number: '1' }] }, { cards: [{ number: '2' }] }, listRules)).to.eql([{ field: 'cards', masked: true }])
     })
 
     it('masks a field when its parent is replaced', function () {
