@@ -30,8 +30,13 @@ module.exports = function (settings, collection) {
       }
       return matches.map((doc) => structuredClone(doc))
     },
-    count: async function(...params) {
-      return (await this.find(...params)).length
+    // Counts without copying, unlike find.
+    count: async function(query, offset, limit) {
+      let total = util.mongoSearch(Object.values(store), query).length
+      if (typeof offset !== 'undefined') {
+        total = Math.max(0, total - offset)
+      }
+      return typeof limit !== 'undefined' ? Math.min(total, limit) : total
     },
     get: async function (id, fields) {
       if (!store[id]) {

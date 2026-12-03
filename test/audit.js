@@ -294,6 +294,29 @@ describe('audit trail', function () {
     })
   })
 
+  describe('writes after the response', function () {
+    it('name no one, as the context may belong to an earlier request', async function () {
+      const db = api.db.auditmemory
+      const id = await db.create({ title: 'before' })
+      let written
+      const done = new Promise((resolve) => { written = resolve })
+      api.post('/audit-late/write', async (req, res) => {
+        res.send({ status: 'OK' })
+        await new Promise((resolve) => (res.writableFinished ? resolve() : res.once('finish', resolve)))
+        await db.updateWithQuerySingle(id, { $set: { title: 'after' } })
+        written()
+      })
+      const token = await testutils.getUserWithPermissions(api, [])
+      await request(app).post('/audit-late/write').set('x-access-token', token).expect(200)
+      await done
+      const row = (await rowsFor(id)).pop()
+      expect(row.changes).to.eql([{ field: 'title', from: 'before', to: 'after' }])
+      expect(row.actor).to.equal(null)
+      expect(row.source).to.include({ type: 'api', after_response: true })
+      expect(row).to.not.have.property('request')
+    })
+  })
+
   describe('api.audit.log', function () {
     it('writes rows by hand, as one batch', async function () {
       const rows = api.audit.log([
@@ -303,6 +326,31 @@ describe('audit trail', function () {
       expect(rows).to.have.lengthOf(1)
       const stored = await rowsFor('manual-1')
       expect(stored[0].changes).to.eql([{ field: 'a', from: 1, to: 2 }])
+    })
+
+    it('inserts a large batch in parts, and keeps going past a failed part', async function () {
+      const realAuditLog = api.db.audit_log
+      const sizes = []
+      const reported = []
+      api.audit.setErrorHandler((err, rows) => reported.push([err.message, rows.length]))
+      api.db.audit_log = {
+        create: async () => {},
+        createMany: async (rows) => {
+          sizes.push(rows.length)
+          if (sizes.length === 2) {
+            throw new Error('statement too large')
+          }
+        },
+      }
+      try {
+        api.audit.log(Array.from({ length: 2500 }, (_, i) => ({ collection: 'auditmemory', document_id: `batch-${i}`, action: 'create' })))
+        await api.audit.flush()
+      } finally {
+        api.db.audit_log = realAuditLog
+        api.audit.setErrorHandler((err) => console.error(err))
+      }
+      expect(sizes).to.eql([1000, 1000, 500])
+      expect(reported).to.eql([['statement too large', 1000]])
     })
 
     it('adds a note to rows in the same context', async function () {
@@ -335,8 +383,27 @@ describe('audit trail', function () {
       expect(diff({ cards: [{ number: '1' }] }, { cards: [{ number: '2' }] }, listRules)).to.eql([{ field: 'cards', masked: true }])
     })
 
+    it('records a move in a list with ids', function () {
+      const q = (...ids) => ids.map((id) => ({ id, t: id.toUpperCase() }))
+      expect(diff({ q: q('a', 'b') }, { q: q('b', 'a') }, rules)).to.eql([{ field: 'q[order]', from: ['a', 'b'], to: ['b', 'a'] }])
+      expect(diff({ q: q('a', 'b') }, { q: q('a', 'b', 'c') }, rules)).to.eql([{ field: 'q[id=c]', to: { id: 'c', t: 'C' } }])
+      expect(diff({ q: q('a', 'b', 'c') }, { q: q('a', 'c') }, rules)).to.eql([{ field: 'q[id=b]', from: { id: 'b', t: 'B' } }])
+    })
+
     it('masks a field when its parent is replaced', function () {
       expect(diff({}, { bank: { number: '123', name: 'X' } }, rules)).to.eql([{ field: 'bank', to: { number: '[masked]', name: 'X' } }])
+    })
+  })
+
+  describe('the memory store', function () {
+    it('counts like find, with offset and limit', async function () {
+      const db = api.db.auditmemory
+      const tag = `count-${testutils.generateDocumentId()}`
+      await Promise.all([1, 2, 3, 4, 5].map((n) => db.create({ title: `c${n}`, tag })))
+      expect(await db.count({ tag })).to.equal(5)
+      expect(await db.count({ tag }, 2)).to.equal(3)
+      expect(await db.count({ tag }, 1, 2)).to.equal(2)
+      expect(await db.count({ tag }, 9)).to.equal(0)
     })
   })
 

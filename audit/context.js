@@ -28,7 +28,8 @@ function set (fields) {
 }
 
 // Keeps the current context for a callback that would otherwise run outside
-// it, such as one called from a stream event after a file upload.
+// it or in another request's, such as one called from a stream event after a
+// file upload, or a callback-style call on a shared connection.
 function bind (fn) {
   const store = current()
   if (!store) {
@@ -39,8 +40,14 @@ function bind (fn) {
   }
 }
 
+// `response` is shared with every context started inside the request, so
+// all of them know when it has been sent.
 function middleware (req, res, next) {
-  storage.run({ req, source: { type: 'api' } }, next)
+  const response = { finished: false }
+  res.once('finish', () => {
+    response.finished = true
+  })
+  storage.run({ req, source: { type: 'api' }, response }, next)
 }
 
 module.exports = {

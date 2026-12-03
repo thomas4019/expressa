@@ -1,7 +1,8 @@
 // Field-by-field compare of two documents for the audit trail.
 //
 // Paths are dot paths. List items that carry an _id or id are matched by it
-// and shown as `refunds[id=r_91].status`; other lists are compared whole.
+// and shown as `refunds[id=r_91].status`, with a move recorded on
+// `refunds[order]` as the ids before and after; other lists are compared whole.
 // Rules are dot paths too, where `*` matches one level (a key, or a list
 // item). A rule covers everything under it. Skipped paths are left out;
 // masked paths are recorded as changed with no values.
@@ -163,6 +164,15 @@ function walk (a, b, segments, out, rules) {
         } else if (ruleFor(child, rules) !== 'skip') {
           out.push(change(child, before.get(id), after.get(id), rules))
         }
+      }
+      // Items on both sides that moved: the order often means something.
+      const kept = (list, other) => list.map((item) => String(item[key])).filter((id) => other.has(id))
+      if (!isEqual(kept(a, after), kept(b, before))) {
+        out.push({
+          field: pathToString(segments.concat('[order]')),
+          from: a.map((item) => String(item[key])),
+          to: b.map((item) => String(item[key])),
+        })
       }
       return
     }

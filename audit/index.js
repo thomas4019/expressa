@@ -107,6 +107,9 @@ function fromValues (values, paths) {
 // Orders rows written in the same millisecond by one process.
 let sequence = 0
 
+// Rows per insert, so one huge bulk change is not one huge statement.
+const INSERT_BATCH = 1000
+
 module.exports = function createAudit (router) {
   const configs = {}
   const pending = new Set()
@@ -154,8 +157,16 @@ module.exports = function createAudit (router) {
     return { owner: meta.owner, owner_collection: meta.owner_collection }
   }
 
+  // A request's context outlives the response when a long-lived resource
+  // (a pooled connection, a timer, an emitter) was created during it, so a
+  // callback fired later from that resource would name the wrong person.
+  // Writes after the response name no one unless the code gave an actor.
+  function detached (store) {
+    return Boolean(store && store.response && store.response.finished && store.actor === undefined)
+  }
+
   function actorFrom (store) {
-    if (!store) {
+    if (!store || detached(store)) {
       return null
     }
     if (store.actor !== undefined) {
@@ -178,6 +189,9 @@ module.exports = function createAudit (router) {
     const source = { type: 'unknown', ...(store && store.source) }
     if (source.type === 'api' && !source.name && store.req) {
       source.name = routeName(store.req)
+    }
+    if (detached(store)) {
+      source.after_response = true
     }
     return source
   }
@@ -207,7 +221,7 @@ module.exports = function createAudit (router) {
       source: sourceFrom(store),
       changes: fields.changes || [],
     }
-    if (store && store.req) {
+    if (store && store.req && !detached(store)) {
       row.request = requestFrom(store.req)
     }
     if (fields.deleted !== undefined) {
@@ -231,25 +245,34 @@ module.exports = function createAudit (router) {
     if (rows.length === 0) {
       return
     }
-    const promise = (async () => {
-      const auditDb = router.db.audit_log
-      if (!auditDb) {
-        throw new Error('the audit_log collection does not exist')
-      }
-      if (auditDb.createMany && rows.length > 1) {
-        await auditDb.createMany(rows)
-      } else {
-        for (const row of rows) {
-          await auditDb.create(row)
-        }
-      }
-    })().catch((err) => {
+    const report = (err, failed) => {
       try {
-        errorHandler(err, rows)
+        errorHandler(err, failed)
       } catch (handlerErr) {
         console.error(handlerErr)
       }
-    })
+    }
+    const promise = (async () => {
+      const auditDb = router.db.audit_log
+      if (!auditDb) {
+        return report(new Error('the audit_log collection does not exist'), rows)
+      }
+      // A failed batch is reported and the rest are still written.
+      for (let i = 0; i < rows.length; i += INSERT_BATCH) {
+        const batch = rows.slice(i, i + INSERT_BATCH)
+        try {
+          if (auditDb.createMany && batch.length > 1) {
+            await auditDb.createMany(batch)
+          } else {
+            for (const row of batch) {
+              await auditDb.create(row)
+            }
+          }
+        } catch (err) {
+          report(err, batch)
+        }
+      }
+    })()
     pending.add(promise)
     promise.finally(() => pending.delete(promise))
   }
@@ -417,7 +440,8 @@ module.exports = function createAudit (router) {
     context.set({ note: text })
   }
 
-  // Resolves once every row started so far has been written or failed.
+  // Resolves once every row started so far has been written or failed. Call
+  // it before the process exits, or rows still in flight are lost.
   async function flush () {
     while (pending.size) {
       await Promise.all([...pending])
