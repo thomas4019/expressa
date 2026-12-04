@@ -118,8 +118,9 @@ module.exports = function createAudit (router) {
     console.error(err)
   }
 
+  // Off unless the app turns it on, so apps that don't use it are untouched.
   function isOn () {
-    return router.settings.audit_enabled !== false
+    return router.settings.audit_enabled === true
   }
 
   function enabledFor (collectionId) {
@@ -461,7 +462,9 @@ module.exports = function createAudit (router) {
     flush,
     current: context.current,
     setErrorHandler,
-    middleware: context.middleware,
+    middleware: function auditContext (req, res, next) {
+      return isOn() ? context.middleware(req, res, next) : next()
+    },
     configure,
     wrap,
     isEnabled: enabledFor,

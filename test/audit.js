@@ -28,6 +28,15 @@ async function rowsFor (documentId) {
 }
 
 describe('audit trail', function () {
+  // Off unless an app turns it on.
+  before(function () {
+    api.settings.audit_enabled = true
+  })
+
+  after(function () {
+    delete api.settings.audit_enabled
+  })
+
   before(async function () {
     const token = await testutils.getUserWithPermissions(api, 'collection: create')
     await request(app)
@@ -226,13 +235,15 @@ describe('audit trail', function () {
         expect(row.changes).to.eql([{ field: 'profile', to: { card: { number: '[masked]', holder: 'Sam' } } }])
       })
 
-      it('records nothing while audit_enabled is false', async function () {
+      it('records nothing while audit_enabled is false or unset', async function () {
         const before = (await rowsFor(id)).length
-        api.settings.audit_enabled = false
-        try {
-          await db.updateWithQuerySingle(id, { $set: { counter: 6 } })
-        } finally {
-          delete api.settings.audit_enabled
+        for (const value of [false, undefined]) {
+          api.settings.audit_enabled = value
+          try {
+            await db.updateWithQuerySingle(id, { $set: { counter: value === false ? 6 : 7 } })
+          } finally {
+            api.settings.audit_enabled = true
+          }
         }
         expect(await rowsFor(id)).to.have.lengthOf(before)
       })
@@ -291,6 +302,23 @@ describe('audit trail', function () {
       }
       expect((await db.get(id)).title).to.equal('y')
       expect(reported.map((err) => err.message)).to.eql(['disk full'])
+    })
+  })
+
+  describe('while auditing is off', function () {
+    it('gives requests no audit context', async function () {
+      let seen = 'not called'
+      api.get('/audit-off/context/check', (req, res) => {
+        seen = api.audit.current()
+        res.send({ status: 'OK' })
+      })
+      api.settings.audit_enabled = false
+      try {
+        await request(app).get('/audit-off/context/check').expect(200)
+      } finally {
+        api.settings.audit_enabled = true
+      }
+      expect(seen).to.equal(undefined)
     })
   })
 

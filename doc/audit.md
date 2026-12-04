@@ -6,7 +6,9 @@ It covers every write that goes through the collection's database object: the RE
 
 #### Switching it on
 
-Add an `audit` block to the collection definition:
+Auditing is off unless the `audit_enabled` setting is `true`. While it is off, nothing runs: no request context, no recording, even for collections with an `audit` block. Apps that don't use it are untouched.
+
+Turn it on in the settings, then add an `audit` block to each collection to record:
 
 ```json
 {
@@ -27,7 +29,7 @@ Add an `audit` block to the collection definition:
 * `*` matches one level: a key, or an item in a list. A path covers everything under it.
 * `password` is always skipped on login collections, and `meta.updated` is always left out.
 
-The `audit_log` collection must exist (the `audit` module creates it on install). The `audit_enabled` setting switches recording off everywhere without a restart.
+The `audit_log` collection must exist. An install with `audit_enabled` on creates it; otherwise add it yourself (the definition is in `modules/audit/audit.js`). Setting `audit_enabled` back to `false` stops recording everywhere.
 
 `audit_log` can be read with the usual permissions, but not written: create, edit and delete are refused for every role. Rows carry the changed document's owner in `meta.owner`, so `audit_log: view own` shows a user the history of their own documents.
 

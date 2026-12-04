@@ -3,13 +3,16 @@ const util = require('../../util')
 exports.settingSchema = {
   audit_enabled: {
     type: 'boolean',
-    description: 'Whether collections with auditing switched on record their changes in audit_log. On unless set to false.',
+    description: 'Records changes to collections whose audit block is enabled, in audit_log. Off unless set to true.',
     format: 'checkbox',
-    default: true,
+    default: false,
   }
 }
 
-exports.collections = [{
+// audit_log is only created on install when auditing is switched on.
+exports.collections = (api) => (api.settings.audit_enabled === true ? auditCollections : [])
+
+const auditCollections = [{
   _id: 'audit_log',
   schema: {
     type: 'object',
