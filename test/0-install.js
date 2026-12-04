@@ -26,7 +26,7 @@ describe('install flow', function () {
           jwt_secret: 'testing 123',
           jwt_expire_on_password_change: true,
           mongodb_uri: 'mongodb://localhost:27017/test',
-          postgresql_uri: 'postgresql://postgres:expressa@localhost/pgtest',
+          postgresql_uri: process.env.TEST_POSTGRES_URI || 'postgresql://postgres:expressa@localhost/pgtest',
           enforce_permissions: true,
           user_storage: 'mongo'
         }
