@@ -340,6 +340,14 @@ exports.replaceById = async function (req) {
   }
   if (data._id) {
     data._id = data._id.trim()
+    // All permission and ownership checks key off req.params.id (the URL id),
+    // but the document is persisted under data._id. If the two diverge, a
+    // caller authorized to write their own document could overwrite any other
+    // document by pointing the body _id elsewhere (CWE-639). Require them to
+    // match so the authorized id and the written id are always the same doc.
+    if (data._id !== req.params.id.trim()) {
+      throw new util.ApiError(400, '_id in body must match the id in the URL')
+    }
   } else {
     data._id = req.params.id.trim()
   }
@@ -391,6 +399,13 @@ exports.updateById = async function (req) {
   }
   if (doc._id) {
     doc._id = doc._id.trim()
+    // The document is fetched and authorized by req.params.id but written
+    // under doc._id. A modifier such as {$set:{_id: <other>}} would otherwise
+    // redirect the write to a different document the caller may not edit
+    // (CWE-639), so reject any modifier that changes the id.
+    if (doc._id !== req.params.id.trim()) {
+      throw new util.ApiError(400, 'modifying _id is not allowed')
+    }
   } else {
     throw new util.ApiError(400, '_id property is required')
   }

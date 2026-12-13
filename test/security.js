@@ -82,3 +82,78 @@ describe('security: document id path traversal', function () {
     expect(victim).to.have.property('keep', true)
   })
 })
+
+// Regression tests for CWE-639: the write handlers authorize against the URL
+// id (req.params.id) but persist the document under the body-/modifier-supplied
+// _id. If the two diverge, a user allowed to edit only their own document can
+// overwrite any other document (e.g. the Admin user) by pointing _id elsewhere.
+describe('security: cross-document write via mismatched _id', function () {
+  let adminToken
+  let attackerId
+  let attackerToken
+  let victimId
+
+  before(async function () {
+    adminToken = await testutils.getUserWithPermissions(api, [
+      'users: view', 'users: edit', 'users: create',
+    ])
+
+    // Victim document the attacker must not be able to overwrite.
+    const victim = await request(app)
+      .post('/users/register')
+      .send({ email: 'idswap-victim@example.com', password: 'victimpass' })
+      .expect(200)
+    victimId = victim.body.id
+
+    // Attacker: an ordinary self-registered user with only "edit own".
+    const attacker = await request(app)
+      .post('/users/register')
+      .send({ email: 'idswap-attacker@example.com', password: 'attackerpass' })
+      .expect(200)
+    attackerId = attacker.body.id
+    const login = await request(app)
+      .post('/users/login')
+      .send({ email: 'idswap-attacker@example.com', password: 'attackerpass' })
+      .expect(200)
+    attackerToken = login.body.token
+  })
+
+  it('rejects PUT whose body _id targets another document', async function () {
+    const res = await request(app)
+      .put('/users/' + attackerId)
+      .set('x-access-token', attackerToken)
+      .send({
+        _id: victimId,
+        email: 'idswap-attacker@example.com',
+        password: 'attackerpass',
+        meta: { owner: attackerId, owner_collection: 'users' },
+      })
+    expect(res.status).to.not.equal(200)
+
+    // The victim document must be untouched (not overwritten with attacker creds).
+    const victim = await request(app)
+      .get('/users/' + victimId)
+      .set('x-access-token', adminToken)
+      .expect(200)
+    expect(victim.body.email).to.equal('idswap-victim@example.com')
+
+    const stillWorks = await request(app)
+      .post('/users/login')
+      .send({ email: 'idswap-victim@example.com', password: 'victimpass' })
+    expect(stillWorks.status).to.equal(200)
+  })
+
+  it('rejects POST .../update whose modifier changes _id', async function () {
+    const res = await request(app)
+      .post('/users/' + attackerId + '/update')
+      .set('x-access-token', attackerToken)
+      .send({ $set: { _id: victimId, email: 'pwned@example.com' } })
+    expect(res.status).to.not.equal(200)
+
+    const victim = await request(app)
+      .get('/users/' + victimId)
+      .set('x-access-token', adminToken)
+      .expect(200)
+    expect(victim.body.email).to.equal('idswap-victim@example.com')
+  })
+})
