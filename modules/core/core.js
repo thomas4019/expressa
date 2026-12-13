@@ -162,6 +162,29 @@ exports.collections = async function(app) {
           format: 'checkbox',
           description: 'set true if collection is used to facilitate login, requires collection to have email and password properties'
         },
+        audit: {
+          type: 'object',
+          additionalProperties: false,
+          description: 'Record who changed what in audit_log. mask lists dot paths stored as changed without values; skip lists paths left out. * matches one level.',
+          properties: {
+            enabled: {
+              type: 'boolean',
+              format: 'checkbox'
+            },
+            mask: {
+              type: 'array',
+              items: {
+                type: 'string'
+              }
+            },
+            skip: {
+              type: 'array',
+              items: {
+                type: 'string'
+              }
+            }
+          }
+        },
         admin: {
           type: 'object',
           additionalProperties: false,

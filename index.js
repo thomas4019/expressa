@@ -31,6 +31,7 @@ const installApi = require('./controllers/install')
 const statusApi = require('./controllers/status')
 const permissions = require('./middleware/permissions')
 const loggingMiddleware = require('./middleware/logging')
+const createAudit = require('./audit')
 
 process.env.NODE_ENV = process.env.NODE_ENV || 'development'
 
@@ -128,6 +129,7 @@ module.exports.api = function (settings) {
     ...util,
   }
   router.eventListeners = {}
+  router.audit = createAudit(router)
 
   router.setupCollectionDb = async function(collection) {
     debug(`init collection db ${collection._id} ${collection.storage}`)
@@ -135,6 +137,10 @@ module.exports.api = function (settings) {
     if (collection.cacheInMemory) {
       router.db[collection._id] = dbTypes['cached'](router.db[collection._id])
       debug('initializing ' + collection._id + ' as a memory cached collection')
+    }
+    if (router.audit.configure(collection)) {
+      router.db[collection._id] = router.audit.wrap(collection._id, router.db[collection._id])
+      debug('auditing changes to ' + collection._id)
     }
     return Promise.resolve(router.db[collection._id].init())
   }
@@ -195,7 +201,7 @@ module.exports.api = function (settings) {
   (async function setup() {
     await initCollections(router.db, router)
 
-    const modules = ['collections', 'core', 'logging', 'permissions', 'access_keys']
+    const modules = ['collections', 'core', 'logging', 'permissions', 'access_keys', 'audit']
     router.modules = {}
     for (const module of modules) {
       router.modules[module] = require(`./modules/${module}/${module}`)
@@ -237,6 +243,9 @@ module.exports.api = function (settings) {
       },
       limit: router.settings.body_limit || '1mb',
     }))
+
+    // After body parsing: a parser reading the request stream would lose the context.
+    router.use(router.audit.middleware)
 
     router.use(function attachVariablesToReq(req, res, next) {
       req.settings = router.settings
