@@ -248,6 +248,24 @@ exports.get = async function (req) {
     }
   }
 
+  // Collection-level read authorization, enforced BEFORE the query (and, in the
+  // paged path, the COUNT) runs. Previously authorization happened only in the
+  // per-document 'get' listener, which fires once per returned row: a query
+  // that matched nothing returned 200 [] while a query that matched a row threw
+  // 401, turning this endpoint into a boolean search oracle. An unauthenticated
+  // caller could extract any field of any collection (e.g. settings.jwt_secret,
+  // then forge an admin token) character by character via $regex. Fail closed
+  // unless the caller has a read capability for this collection; per-document
+  // listeners below still filter/veto individual rows for authorized callers.
+  const canView = req.hasPermission(`${req.params.collection}: view`)
+  const canViewOwn = !!req.uid && req.hasPermission(`${req.params.collection}: view own`)
+  // 'collection: view relevant' force-allows reading individual 'collection'
+  // documents the caller can otherwise view (see viewRelevantCollections).
+  const canViewRelevant = req.params.collection === 'collection' && req.hasPermission('collection: view relevant')
+  if (!canView && !canViewOwn && !canViewRelevant) {
+    throw new util.ApiError(401, 'You do not have permission to perform this action.')
+  }
+
   const collectionMeta = await req.db.collection.get(req.params.collection)
   if (collectionMeta.enableLogin && !req.hasPermission(`${req.params.collection}: view hashed passwords`)) {
     if (referencesPasswordField(query) || orderbyReferencesPassword(req.query.orderby)) {

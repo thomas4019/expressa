@@ -157,3 +157,46 @@ describe('security: cross-document write via mismatched _id', function () {
     expect(victim.body.email).to.equal('idswap-victim@example.com')
   })
 })
+
+// Regression tests for the collection-read authorization oracle. GET /:collection
+// ran the (attacker-controlled) query and only enforced permission per returned
+// document, so a query matching zero docs returned 200 [] while a query matching
+// a doc returned 401. That difference let an unauthenticated client probe any
+// field of any collection (e.g. settings.jwt_secret) character by character via
+// $regex. A caller without read permission must get the same 401 regardless of
+// whether the query matched, and must never receive data.
+describe('security: collection read authorization oracle', function () {
+  const q = (o) => encodeURIComponent(JSON.stringify(o))
+
+  it('rejects an anonymous plain list of a non-viewable collection', async function () {
+    const res = await request(app).get('/settings')
+    expect(res.status).to.equal(401)
+    expect(res.body).to.not.have.property('jwt_secret')
+  })
+
+  it('returns 401 for a non-matching $regex probe (no 200 [] oracle)', async function () {
+    const res = await request(app)
+      .get('/settings?query=' + q({ jwt_secret: { $regex: '^zzzzzzzzzzzzzzzz' } }))
+    // Pre-fix this returned 200 [] because zero docs matched, leaking a "no".
+    expect(res.status).to.equal(401)
+  })
+
+  it('returns 401 for a matching $regex probe, identical to the non-match', async function () {
+    const res = await request(app)
+      .get('/settings?query=' + q({ jwt_secret: { $regex: '^' } }))
+    expect(res.status).to.equal(401)
+  })
+
+  it('does not leak match counts via the paged count path', async function () {
+    const res = await request(app).get('/settings?page=1')
+    expect(res.status).to.equal(401)
+    expect(res.body).to.not.have.property('itemsTotal')
+  })
+
+  it('still rejects the querystring-operator form of the probe', async function () {
+    const nomatch = await request(app).get('/users?email=' + encodeURIComponent('^nobody-xyz'))
+    const match = await request(app).get('/users?email=' + encodeURIComponent('^'))
+    expect(nomatch.status).to.equal(401)
+    expect(match.status).to.equal(401)
+  })
+})
