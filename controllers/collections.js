@@ -431,13 +431,24 @@ exports.updateById = async function (req) {
   await util.notify('put', req, req.params.collection, doc)
   await req.db[req.params.collection].update(req.params.id, req.body)
   await util.notify('changed', req, req.params.collection, req.body)
-  if (Object.keys(req.customResponseData)) {
+  // Return the updated document only to a caller who may actually read it.
+  // Otherwise a user with "edit" (but not "view") could exfiltrate any
+  // document by sending an empty modifier, and this return value also bypasses
+  // the 'get'/'getpresend' listeners that redact fields on a normal read.
+  const docOwnedByCaller = doc.meta && doc.meta.owner && doc.meta.owner === req.uid
+  const canViewResult = req.hasPermission(`${req.params.collection}: view`) ||
+    (docOwnedByCaller && req.hasPermission(`${req.params.collection}: view own`))
+  if (!canViewResult) {
     return {
-      ...doc,
+      status: 'OK',
+      id: doc._id,
       ...req.customResponseData,
     }
   }
-  return doc
+  return {
+    ...doc,
+    ...req.customResponseData,
+  }
 }
 
 exports.deleteById = async function (req) {

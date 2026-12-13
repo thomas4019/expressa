@@ -309,7 +309,10 @@ describe('basic collections', function () {
   })
 
   it('update document by id', async function () {
-    const token = await testutils.getUserWithPermissions(api, 'testdoc: edit')
+    // Needs "view" as well as "edit": the update response only echoes the
+    // document to callers allowed to read it (see the edit-only leak test in
+    // test/security.js).
+    const token = await testutils.getUserWithPermissions(api, ['testdoc: edit', 'testdoc: view'])
     const res = await request(app)
       .post('/testdoc/test123/update')
       .set('x-access-token', token)

@@ -200,3 +200,48 @@ describe('security: collection read authorization oracle', function () {
     expect(match.status).to.equal(401)
   })
 })
+
+// Regression test: POST /:collection/:id/update echoes the updated document.
+// A caller with "edit" but not "view" could therefore read any document by
+// sending an empty modifier, so the handler must not return document contents
+// to a caller who cannot view it.
+describe('security: update must not leak document to edit-only caller', function () {
+  const collection = 'editleak'
+  let editOnlyToken
+
+  before(async function () {
+    const adminToken = await testutils.getUserWithPermissions(api, 'collection: create')
+    await request(app)
+      .post('/collection')
+      .set('x-access-token', adminToken)
+      .send({
+        _id: collection,
+        storage: 'file',
+        documentsHaveOwners: false,
+        schema: {
+          type: 'object',
+          additionalProperties: true,
+          properties: { _id: { type: 'string' }, secret: { type: 'string' } },
+        },
+      })
+      .expect(200)
+
+    await request(app)
+      .post('/' + collection)
+      .set('x-access-token', await testutils.getUserWithPermissions(api, collection + ': create'))
+      .send({ _id: 'leakdoc', secret: 'TOPSECRET' })
+      .expect(200)
+
+    editOnlyToken = await testutils.getUserWithPermissions(api, collection + ': edit')
+  })
+
+  it('does not return document contents to an edit-only caller', async function () {
+    const res = await request(app)
+      .post('/' + collection + '/leakdoc/update')
+      .set('x-access-token', editOnlyToken)
+      .send({})
+      .expect(200)
+    expect(res.body).to.not.have.property('secret')
+    expect(JSON.stringify(res.body)).to.not.contain('TOPSECRET')
+  })
+})
