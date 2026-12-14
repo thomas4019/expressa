@@ -371,7 +371,7 @@ exports.replaceById = async function (req) {
   }
   data.meta = data.meta || {}
   data.meta.created = (oldDoc.meta || {}).created
-  if (data.meta.owner !== oldDoc.meta.owner || data.meta.owner_collection !== oldDoc.meta.owner_ollection) {
+  if (data.meta.owner !== oldDoc.meta.owner || data.meta.owner_collection !== oldDoc.meta.owner_collection) {
     if (req.hasPermission(`${req.params.collection}: modify owner`)) {
       if (oldDoc.meta.owner) {
         await validateDocumentOwner(req, data)
