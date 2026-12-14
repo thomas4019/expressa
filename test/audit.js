@@ -446,4 +446,58 @@ describe('audit trail', function () {
       expect(touchedPaths({ $set: { 'items.$.qty': 1 } })).to.equal(null)
     })
   })
+
+  // Security: a login collection's password must never reach the audit log,
+  // even though auditing records changed field values. configure() adds
+  // 'password' to the skip list for any enableLogin collection, so a password
+  // change is recorded as a row (other fields intact) with no password value.
+  describe('login collection password redaction', function () {
+    const name = 'auditlogin'
+
+    before(async function () {
+      const adminToken = await testutils.getUserWithPermissions(api, 'collection: create')
+      await request(app)
+        .post('/collection')
+        .set('x-access-token', adminToken)
+        .send({
+          _id: name,
+          enableLogin: true,
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              _id: { type: 'string' },
+              email: { type: 'string' },
+              password: { type: 'string' },
+              fullName: { type: 'string' },
+              roles: { type: 'array', items: { type: 'string' } },
+            },
+            required: ['email', 'password'],
+          },
+          storage: 'memory',
+          documentsHaveOwners: true,
+          audit: { enabled: true },
+        })
+        .expect(200)
+    })
+
+    it('records the change but not the password value', async function () {
+      const db = api.db[name]
+      const id = await db.create({ email: 'a@example.com', password: 'SECRET_PW_V1', fullName: 'Old' })
+      await db.update(id, { _id: id, email: 'a@example.com', password: 'SECRET_PW_V2', fullName: 'New' })
+      await api.audit.flush()
+
+      const rows = await api.db.audit_log.find({ document_id: String(id) })
+      const update = rows.find((r) => r.action === 'update')
+      expect(update, 'an update row was recorded').to.not.be.undefined
+
+      const fields = update.changes.map((c) => c.field)
+      expect(fields).to.include('fullName')
+      expect(fields).to.not.include('password')
+
+      const blob = JSON.stringify(rows)
+      expect(blob).to.not.contain('SECRET_PW_V1')
+      expect(blob).to.not.contain('SECRET_PW_V2')
+    })
+  })
 })
