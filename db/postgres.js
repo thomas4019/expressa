@@ -116,6 +116,7 @@ module.exports = function (settings, collectionId, collection) {
         matchedCount: result.rowCount
       }
     },
+    // eslint-disable-next-line no-unused-vars
     updateWithQuerySingle: async function (id, update, options) {
       const updateSql = util.mongoToPostgresUpdate(collectionId, update)
       const result = await pool.query('UPDATE ' + collectionId + ' SET data=' + updateSql + ' WHERE id=$1', [id])

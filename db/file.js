@@ -123,6 +123,7 @@ module.exports = function (settings, collection) {
         matchedCount: promises.length
       }
     },
+    // eslint-disable-next-line no-unused-vars
     updateWithQuerySingle: async function (id, update, options) {
       assertWithinCollection(id)
       try {

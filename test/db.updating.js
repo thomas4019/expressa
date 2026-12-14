@@ -166,7 +166,7 @@ collectionNames.forEach(function (collection) {
       expect(doc.counter).to.equal(8)
 
       // Test $push operation on array
-      const res3 = await db.updateWithQuerySingle(id, { $push: { 'arr': { color: 'blue', num: 42 } } })
+      const res3 = await db.updateWithQuerySingle(id, { $push: { arr: { color: 'blue', num: 42 } } })
       expect(res3.matchedCount).to.equal(1)
 
       doc = await db.get(id)
